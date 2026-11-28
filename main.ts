@@ -18,25 +18,22 @@
 
 import { LAMPORTS_PER_SOL, runBot, type Batch, type BotState, type OrderInput } from './vendor/makefun-bot.ts';
 
-const STAKE_LAMPORTS = LAMPORTS_PER_SOL / 20n; // 0.05 SOL per entry
+const STAKE_LAMPORTS = (LAMPORTS_PER_SOL * 8n) / 100n; // 0.08 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: MEAN REVERSION on a proven coin. V1-V4 showed momentum entries lose
-// on this tape no matter the window, and V5-V6 showed dip-buying is roughly
-// break-even gross with fees as the whole loss — so be pickier: only dip-buy
-// a coin that already proved it can pump (its peak ran >=15% above creation),
-// after it gives back >=10% from that peak, with buyers stepping back in
-// and the price bouncing off its recent low. Fewer, better trades; the
-// bounce then has room to run to a wider take-profit.
-const PEAK_BPS = 1500; // +15% peak vs creation price first
-const DIP_BPS = 1000; // -10% from the peak
-const BOUNCE_BPS = 200; // +2% off the recent low
+// Entry: MEAN REVERSION, stricter. V5-V6 showed dip-buying is roughly
+// break-even gross with fees as the whole loss, and fewer trades meant a
+// better net — so demand a deeper dip and a stronger bounce, and let the
+// bounce run to a wider take-profit. V7's proven-pumper filter did not help
+// (-3.7% dev) and is dropped.
+const DIP_BPS = 1500; // -15% over the lookback
+const BOUNCE_BPS = 300; // +3% off the recent low
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
 const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
 const HISTORY_TRADES = 12; // trades kept per mint
-const MOMENTUM_LOOKBACK = 10; // lookback window for the dip (trades)
+const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
 
 // Exits, measured against the position's cost basis: wide take-profit for the
 // bounce to run, tight stop, room to develop.
@@ -194,11 +191,9 @@ await runBot({
       if (tape === undefined || tape.prices.length < MOMENTUM_LOOKBACK + 1) continue;
       if (tape.sides.length < 3) continue;
       const latest = tape.prices[tape.prices.length - 1];
-      if (latest <= 0) continue;
-      // Proven pump first: the peak ran well above the creation price.
-      if (moveBps(tape.firstPrice, tape.peak) < PEAK_BPS) continue;
-      // Then a real give-back from that peak.
-      if (moveBps(tape.peak, latest) > -DIP_BPS) continue;
+      const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
+      if (latest <= 0 || back <= 0) continue;
+      if (moveBps(back, latest) > -DIP_BPS) continue; // not a dip yet
       // Bounce: the price already turned up off its recent low.
       let low = latest;
       for (const p of tape.prices) if (p < low) low = p;
