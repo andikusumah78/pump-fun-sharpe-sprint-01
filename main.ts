@@ -20,24 +20,26 @@ const STAKE_LAMPORTS = LAMPORTS_PER_SOL / 20n; // 0.05 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: price up at least this much over the last few trades.
-const MOMENTUM_BPS = 300; // +3%
+// Entry: buy early — as soon as the curve is thick enough for a real round
+// trip and its first trades show any buying at all. On this tape, chasing a
+// run-up buys the top; the edge, if any, is being in before the first spike.
+// (V1 momentum-chase: -6.7% dev. V2 trailing winners: -11.8% dev.)
+const MOMENTUM_BPS = 0; // no run-up required: any tape with buys qualifies
 // ... but not a coin that already ran away from its creation price.
 const MAX_RUNUP_BPS = 8000; // +80% vs creation price
 // ... with at least this share of its recent trades being buys.
-const MIN_BUY_SHARE_NUM = 3;
-const MIN_BUY_SHARE_DEN = 5; // 60% buys in the recent window
+const MIN_BUY_SHARE_NUM = 1;
+const MIN_BUY_SHARE_DEN = 2; // 50% buys in the recent window
 const HISTORY_TRADES = 10; // trades kept per mint for the momentum window
 const MOMENTUM_LOOKBACK = 3; // compare latest price with 3 trades ago
 
-// Exits, measured against the position's cost basis. No fixed take-profit:
-// winners run under the trailing stop instead, so one big runner pays for
-// many small losers. The +100% cap is only a safety valve.
-const TAKE_PROFIT_BPS = 10_000; // +100%
-const STOP_LOSS_BPS = 500; // -5%
-const TRAIL_ARM_BPS = 600; // trailing stop arms once up +6% ...
+// Exits, measured against the position's cost basis. Winners run under the
+// trailing stop; the +20% cap is only a safety valve.
+const TAKE_PROFIT_BPS = 2000; // +20%
+const STOP_LOSS_BPS = 600; // -6%
+const TRAIL_ARM_BPS = 800; // trailing stop arms once up +8% ...
 const TRAIL_GIVEBACK_BPS = 500; // ... then sells on a -5% pullback from the peak
-const MAX_HOLD_SLOTS = 6000; // time-out: free the slot for the next coin
+const MAX_HOLD_SLOTS = 4000; // time-out: free the slot for the next coin
 
 /** Per-mint tape, kept in first-seen order. */
 interface Tape {
@@ -181,8 +183,8 @@ await runBot({
       const curve = state.curves.get(mint);
       if (curve === undefined || curve.complete) continue;
       const tape = tapes.get(mint);
-      if (tape === undefined || tape.prices.length < MOMENTUM_LOOKBACK + 1) continue;
-      if (tape.sides.length < 3) continue;
+      if (tape === undefined || tape.prices.length < 2) continue;
+      if (tape.sides.length < 2) continue;
       const latest = tape.prices[tape.prices.length - 1];
       const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
       if (latest <= 0 || back <= 0) continue;
