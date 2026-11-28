@@ -24,18 +24,18 @@ const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
 // Entry: MEAN REVERSION, strict. V5-V6 showed dip-buying is roughly
 // break-even gross with fees as the whole loss, and fewer trades meant a
-// better net; V8b showed loosening the dip to -12% collapses the win rate
-// (20% -> 13%), so the -15% depth does real filtering work. V10 keeps that
-// depth but counts a dip against EITHER the last 10 trades OR the tape peak,
-// so coins that bled down gradually also qualify — more distinct mints for
-// the 6-hour final window without loosening the dip itself.
+// better net; V8b showed loosening the dip to -12% collapses the win rate,
+// and V10 showed a peak-based dip admits gradual bleeders. So V11 is V8's
+// exact filter (dip -15% over the lookback, bounce +3%, buys 2 of last 3)
+// with a shorter 8-trade lookback, so coins qualify sooner and more distinct
+// mints clear the bar in a 6-hour final window.
 const DIP_BPS = 1500; // -15% dip
 const BOUNCE_BPS = 300; // +3% off the recent low
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
 const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
 const HISTORY_TRADES = 12; // trades kept per mint
-const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
+const MOMENTUM_LOOKBACK = 8; // compare latest price with 8 trades ago
 
 // Exits, measured against the position's cost basis: wide take-profit for the
 // bounce to run, tight stop, room to develop.
@@ -195,10 +195,8 @@ await runBot({
       const latest = tape.prices[tape.prices.length - 1];
       const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
       if (latest <= 0 || back <= 0) continue;
-      // Deep dip: down >=15% over the lookback, or off its tape peak.
-      const dippedVsBack = moveBps(back, latest) <= -DIP_BPS;
-      const dippedVsPeak = moveBps(tape.peak, latest) <= -DIP_BPS;
-      if (!dippedVsBack && !dippedVsPeak) continue;
+      // Deep dip: down >=15% over the lookback.
+      if (moveBps(back, latest) > -DIP_BPS) continue;
       // Bounce: the price already turned up off its recent low.
       let low = latest;
       for (const p of tape.prices) if (p < low) low = p;
