@@ -22,12 +22,14 @@ const STAKE_LAMPORTS = (LAMPORTS_PER_SOL * 8n) / 100n; // 0.08 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: MEAN REVERSION, stricter. V5-V6 showed dip-buying is roughly
+// Entry: MEAN REVERSION, strict. V5-V6 showed dip-buying is roughly
 // break-even gross with fees as the whole loss, and fewer trades meant a
-// better net — so demand a deeper dip and a stronger bounce, and let the
-// bounce run to a wider take-profit. V7's proven-pumper filter did not help
-// (-3.7% dev) and is dropped.
-const DIP_BPS = 1200; // -12% over the lookback
+// better net; V8b showed loosening the dip to -12% collapses the win rate
+// (20% -> 13%), so the -15% depth does real filtering work. V10 keeps that
+// depth but counts a dip against EITHER the last 10 trades OR the tape peak,
+// so coins that bled down gradually also qualify — more distinct mints for
+// the 6-hour final window without loosening the dip itself.
+const DIP_BPS = 1500; // -15% dip
 const BOUNCE_BPS = 300; // +3% off the recent low
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
@@ -193,7 +195,10 @@ await runBot({
       const latest = tape.prices[tape.prices.length - 1];
       const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
       if (latest <= 0 || back <= 0) continue;
-      if (moveBps(back, latest) > -DIP_BPS) continue; // not a dip yet
+      // Deep dip: down >=15% over the lookback, or off its tape peak.
+      const dippedVsBack = moveBps(back, latest) <= -DIP_BPS;
+      const dippedVsPeak = moveBps(tape.peak, latest) <= -DIP_BPS;
+      if (!dippedVsBack && !dippedVsPeak) continue;
       // Bounce: the price already turned up off its recent low.
       let low = latest;
       for (const p of tape.prices) if (p < low) low = p;
