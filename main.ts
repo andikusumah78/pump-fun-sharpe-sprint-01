@@ -21,21 +21,23 @@ const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
 // Entry: price up at least this much over the last few trades.
-const MOMENTUM_BPS = 500; // +5%
+const MOMENTUM_BPS = 300; // +3%
 // ... but not a coin that already ran away from its creation price.
-const MAX_RUNUP_BPS = 6000; // +60% vs creation price
+const MAX_RUNUP_BPS = 8000; // +80% vs creation price
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 3;
 const MIN_BUY_SHARE_DEN = 5; // 60% buys in the recent window
 const HISTORY_TRADES = 10; // trades kept per mint for the momentum window
-const MOMENTUM_LOOKBACK = 5; // compare latest price with 5 trades ago
+const MOMENTUM_LOOKBACK = 3; // compare latest price with 3 trades ago
 
-// Exits, measured against the position's cost basis.
-const TAKE_PROFIT_BPS = 1200; // +12%
-const STOP_LOSS_BPS = 700; // -7%
-const TRAIL_ARM_BPS = 800; // trailing stop arms once up +8% ...
-const TRAIL_GIVEBACK_BPS = 600; // ... then sells on a -6% pullback from the peak
-const MAX_HOLD_SLOTS = 4000; // time-out: free the slot for the next coin
+// Exits, measured against the position's cost basis. No fixed take-profit:
+// winners run under the trailing stop instead, so one big runner pays for
+// many small losers. The +100% cap is only a safety valve.
+const TAKE_PROFIT_BPS = 10_000; // +100%
+const STOP_LOSS_BPS = 500; // -5%
+const TRAIL_ARM_BPS = 600; // trailing stop arms once up +6% ...
+const TRAIL_GIVEBACK_BPS = 500; // ... then sells on a -5% pullback from the peak
+const MAX_HOLD_SLOTS = 6000; // time-out: free the slot for the next coin
 
 /** Per-mint tape, kept in first-seen order. */
 interface Tape {
