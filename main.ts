@@ -22,20 +22,19 @@ const STAKE_LAMPORTS = (LAMPORTS_PER_SOL * 8n) / 100n; // 0.08 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: MEAN REVERSION, strict. V5-V6 showed dip-buying is roughly
-// break-even gross with fees as the whole loss, and fewer trades meant a
-// better net; V8b showed loosening the dip to -12% collapses the win rate,
-// and V10 showed a peak-based dip admits gradual bleeders. So V11 is V8's
-// exact filter (dip -15% over the lookback, bounce +3%, buys 2 of last 3)
-// with a shorter 8-trade lookback, so coins qualify sooner and more distinct
-// mints clear the bar in a 6-hour final window.
-const DIP_BPS = 1500; // -15% dip
+// Entry: MEAN REVERSION, strict. V8 (dip -15% over 10 trades, bounce +3%)
+// is the best so far (-0.9% net, Sharpe -0.148) but only 75 distinct mints
+// in the 24h dev window — about 19 expected in the 6-hour final window,
+// too close to the 20-mint guardrail. V11 showed a shorter lookback finds
+// fewer dips, and V8b showed loosening the dip to -12% collapses the win
+// rate, so V12 splits the difference: dip -14%, same bounce and exits.
+const DIP_BPS = 1400; // -14% dip
 const BOUNCE_BPS = 300; // +3% off the recent low
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
 const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
 const HISTORY_TRADES = 12; // trades kept per mint
-const MOMENTUM_LOOKBACK = 8; // compare latest price with 8 trades ago
+const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
 
 // Exits, measured against the position's cost basis: wide take-profit for the
 // bounce to run, tight stop, room to develop.
