@@ -67,12 +67,17 @@ interface Held {
   entryPrice: number; // cost basis: SOL per token actually paid
   peakPrice: number; // best mark price seen since entry
   entrySlot: number;
+  tpBps: number; // take-profit for this position's tier
+  slBps: number; // stop-loss for this position's tier
+  maxHoldSlots: number; // time-out for this position's tier
 }
 
 const tapes = new Map<string, Tape>();
 const entered = new Set<string>(); // mints we already bought once: one entry each
 const held = new Map<string, Held>();
 const pendingSell = new Set<string>(); // mints with a sell order in flight
+/** Exit policy per mint, recorded when its buy is sent. */
+const tiers = new Map<string, { tp: number; sl: number; hold: number }>();
 
 function markPrice(curve: { virtual_quote_reserves: bigint; virtual_token_reserves: bigint }): number {
   const q = Number(curve.virtual_quote_reserves);
@@ -138,7 +143,10 @@ await runBot({
 
     // --- Sync held positions with the account the harness reports. ---
     for (const mint of [...held.keys()]) {
-      if (!state.positions.has(mint)) held.delete(mint); // sold / flattened / completed
+      if (!state.positions.has(mint)) {
+        held.delete(mint); // sold / flattened / completed
+        tiers.delete(mint);
+      }
     }
     for (const [mint, pos] of state.positions) {
       const curve = state.curves.get(mint);
@@ -148,7 +156,15 @@ await runBot({
       const prev = held.get(mint);
       const now = curve !== undefined ? markPrice(curve) : 0;
       if (prev === undefined) {
-        held.set(mint, { entryPrice, peakPrice: now > 0 ? now : entryPrice, entrySlot: state.slot });
+        const t = tiers.get(mint) ?? { tp: TAKE_PROFIT_BPS, sl: STOP_LOSS_BPS, hold: MAX_HOLD_SLOTS };
+        held.set(mint, {
+          entryPrice,
+          peakPrice: now > 0 ? now : entryPrice,
+          entrySlot: state.slot,
+          tpBps: t.tp,
+          slBps: t.sl,
+          maxHoldSlots: t.hold,
+        });
       } else if (now > prev.peakPrice) {
         prev.peakPrice = now;
       }
@@ -175,9 +191,9 @@ await runBot({
       if (price <= 0) continue;
       const ret = moveBps(info.entryPrice, price);
       const fromPeak = moveBps(info.peakPrice, price);
-      const tooLong = state.slot - info.entrySlot > MAX_HOLD_SLOTS;
+      const tooLong = state.slot - info.entrySlot > info.maxHoldSlots;
       const trailing = ret >= TRAIL_ARM_BPS && fromPeak <= -TRAIL_GIVEBACK_BPS;
-      if (ret >= TAKE_PROFIT_BPS || ret <= -STOP_LOSS_BPS || trailing || tooLong) {
+      if (ret >= info.tpBps || ret <= -info.slBps || trailing || tooLong) {
         if (orders.length >= caps.max_orders_per_batch) break;
         orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: MAX_SLIPPAGE_BPS });
         pendingSell.add(mint);
@@ -208,18 +224,24 @@ await runBot({
       let buys = 0;
       for (const s of recent) if (s) buys += 1;
       if (buys * MIN_BUY_SHARE_DEN < recent.length * MIN_BUY_SHARE_NUM) continue;
-      // Tier 1: deep dip + strong bounce at the full stake. Tier 2: looser
-      // dip + bounce at a small stake, for guardrail volume.
+      // Tier 1: deep dip + strong bounce at the full stake, wide exits.
+      // Tier 2: looser dip + bounce at a small stake, quick exits — cut the
+      // weaker tier's losers fast so it buys mint volume, not losses.
       let stake = 0n;
-      if (dip <= -DIP_BPS && bounce >= BOUNCE_BPS) stake = STAKE_LAMPORTS;
-      else if (dip <= -DIP2_BPS && bounce >= BOUNCE2_BPS) stake = STAKE2_LAMPORTS;
-      else continue;
+      let policy = { tp: TAKE_PROFIT_BPS, sl: STOP_LOSS_BPS, hold: MAX_HOLD_SLOTS };
+      if (dip <= -DIP_BPS && bounce >= BOUNCE_BPS) {
+        stake = STAKE_LAMPORTS;
+      } else if (dip <= -DIP2_BPS && bounce >= BOUNCE2_BPS) {
+        stake = STAKE2_LAMPORTS;
+        policy = { tp: 1200, sl: 300, hold: 2000 };
+      } else continue;
       const cap = state.maxBuyLamports(mint);
       if (cap < MIN_BUY_LAMPORTS) continue; // curve too thin for a real round trip
       const amount = cap < stake ? cap : stake;
       if (free < amount + tx) continue;
       orders.push({ side: 'buy', mint, quote_lamports: amount, max_slippage_bps: MAX_SLIPPAGE_BPS });
       entered.add(mint);
+      tiers.set(mint, policy);
       free -= amount + tx;
       slots -= 1;
     }
