@@ -28,7 +28,7 @@ const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 // bounce run to a wider take-profit. V7's proven-pumper filter did not help
 // (-3.7% dev) and is dropped.
 const DIP_BPS = 1200; // -12% over the lookback
-const BOUNCE_BPS = 200; // +2% off the recent low
+const BOUNCE_BPS = 300; // +3% off the recent low
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
 const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
@@ -37,7 +37,7 @@ const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
 
 // Exits, measured against the position's cost basis: wide take-profit for the
 // bounce to run, tight stop, room to develop.
-const TAKE_PROFIT_BPS = 2000; // +20%
+const TAKE_PROFIT_BPS = 2500; // +25%
 const STOP_LOSS_BPS = 400; // -4%
 const TRAIL_ARM_BPS = 10_000; // trailing stop effectively off (TP/SL do the work)
 const TRAIL_GIVEBACK_BPS = 500;
