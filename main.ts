@@ -22,28 +22,29 @@ const STAKE_LAMPORTS = LAMPORTS_PER_SOL / 20n; // 0.05 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: MEAN REVERSION. V1-V4 showed momentum entries lose on this tape no
-// matter the window — the longer the run-up, the harder the reversion — so
-// buy the dip instead: price down >=8% over the last 10 trades, with buyers
-// stepping back in (most of the last 3 trades are buys) and the price already
-// bouncing >=1% off its recent low. Take the bounce fast; do not hold the decay.
-const DIP_BPS = 1000; // -10% over the lookback
+// Entry: MEAN REVERSION on a proven coin. V1-V4 showed momentum entries lose
+// on this tape no matter the window, and V5-V6 showed dip-buying is roughly
+// break-even gross with fees as the whole loss — so be pickier: only dip-buy
+// a coin that already proved it can pump (its peak ran >=15% above creation),
+// after it gives back >=10% from that peak, with buyers stepping back in
+// and the price bouncing off its recent low. Fewer, better trades; the
+// bounce then has room to run to a wider take-profit.
+const PEAK_BPS = 1500; // +15% peak vs creation price first
+const DIP_BPS = 1000; // -10% from the peak
 const BOUNCE_BPS = 200; // +2% off the recent low
-// ... but not a coin that already ran far away from its creation price.
-const MAX_RUNUP_BPS = 15_000; // +150% vs creation price
 // ... with at least this share of its recent trades being buys.
 const MIN_BUY_SHARE_NUM = 2;
 const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
 const HISTORY_TRADES = 12; // trades kept per mint
-const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
+const MOMENTUM_LOOKBACK = 10; // lookback window for the dip (trades)
 
-// Exits, measured against the position's cost basis: let the bounce run
-// further, keep the stop tight, give it more time to develop.
-const TAKE_PROFIT_BPS = 1500; // +15%
+// Exits, measured against the position's cost basis: wide take-profit for the
+// bounce to run, tight stop, room to develop.
+const TAKE_PROFIT_BPS = 2500; // +25%
 const STOP_LOSS_BPS = 400; // -4%
 const TRAIL_ARM_BPS = 10_000; // trailing stop effectively off (TP/SL do the work)
 const TRAIL_GIVEBACK_BPS = 500;
-const MAX_HOLD_SLOTS = 3000; // time-out: bounces get more room to develop
+const MAX_HOLD_SLOTS = 4000; // time-out: bounces get room to develop
 
 /** Per-mint tape, kept in first-seen order. */
 interface Tape {
@@ -51,6 +52,8 @@ interface Tape {
   prices: number[];
   /** Price at creation (first price ever seen). */
   firstPrice: number;
+  /** Best price seen since creation. */
+  peak: number;
   /** Recent trade sides, oldest first, capped at HISTORY_TRADES. */
   sides: boolean[];
   /** Slot the coin was first seen. */
@@ -79,9 +82,10 @@ function markPrice(curve: { virtual_quote_reserves: bigint; virtual_token_reserv
 function noteTrade(mint: string, price: number, isBuy: boolean, slot: number): void {
   let tape = tapes.get(mint);
   if (tape === undefined) {
-    tape = { prices: [], firstPrice: price, sides: [], firstSlot: slot };
+    tape = { prices: [], firstPrice: price, peak: price, sides: [], firstSlot: slot };
     tapes.set(mint, tape);
   }
+  if (price > tape.peak) tape.peak = price;
   tape.prices.push(price);
   if (tape.prices.length > HISTORY_TRADES) tape.prices.shift();
   tape.sides.push(isBuy);
@@ -106,7 +110,7 @@ await runBot({
         if (curve !== undefined) {
           const p = markPrice(curve);
           if (p > 0 && !tapes.has(e.mint)) {
-            tapes.set(e.mint, { prices: [p], firstPrice: p, sides: [], firstSlot: e.slot });
+            tapes.set(e.mint, { prices: [p], firstPrice: p, peak: p, sides: [], firstSlot: e.slot });
           }
         }
       } else {
@@ -190,10 +194,11 @@ await runBot({
       if (tape === undefined || tape.prices.length < MOMENTUM_LOOKBACK + 1) continue;
       if (tape.sides.length < 3) continue;
       const latest = tape.prices[tape.prices.length - 1];
-      const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
-      if (latest <= 0 || back <= 0) continue;
-      if (moveBps(back, latest) > -DIP_BPS) continue; // not a dip yet
-      if (moveBps(tape.firstPrice, latest) > MAX_RUNUP_BPS) continue; // already ran away
+      if (latest <= 0) continue;
+      // Proven pump first: the peak ran well above the creation price.
+      if (moveBps(tape.firstPrice, tape.peak) < PEAK_BPS) continue;
+      // Then a real give-back from that peak.
+      if (moveBps(tape.peak, latest) > -DIP_BPS) continue;
       // Bounce: the price already turned up off its recent low.
       let low = latest;
       for (const p of tape.prices) if (p < low) low = p;
