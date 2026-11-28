@@ -1,10 +1,12 @@
-// Pump.fun Sharpe Sprint — steady momentum scalper.
+// Pump.fun Sharpe Sprint — dip-buying mean-reversion scalper.
 //
-// Idea: buy a fresh coin only after its own tape shows real buying pressure
-// (price up over its last few trades AND most recent trades are buys), stake a
-// small fixed amount, then exit fast on a modest take-profit, a tight
-// stop-loss, a trailing give-back, or a time-out. Many small, quick round
-// trips keep hourly returns smooth instead of betting the book on one moonshot.
+// Idea: on this tape most coins decay after their early spike, so chasing
+// strength buys the top. Instead buy a dip — price down over its last 10
+// trades, buyers stepping back in, price already bouncing off its recent
+// low — stake a small fixed amount, then take the bounce fast on a modest
+// take-profit, a tight stop-loss, or a short time-out. Many small, quick
+// round trips keep hourly returns smooth instead of betting the book on one
+// moonshot.
 //
 // Deterministic: no clock, no environment, no Math.random. Every decision
 // comes from the hello message and the batches the harness sends, in slot order.
@@ -20,27 +22,27 @@ const STAKE_LAMPORTS = LAMPORTS_PER_SOL / 20n; // 0.05 SOL per entry
 const MIN_BUY_LAMPORTS = LAMPORTS_PER_SOL / 50n; // 0.02 SOL: smallest buy worth the fees
 const MAX_SLIPPAGE_BPS = 2000; // 20%: wide enough to survive the 2-slot latency
 
-// Entry: a SUSTAINED trend, not a micro-spike. V1-V3 showed 3-5-trade
-// momentum buys the top and buying everything bleeds on fees: the tape is
-// mostly decay with a few big runners. So require price up >=10% over the
-// last 20 trades with buys still dominating, and let the few qualifiers run.
-// (V1 momentum-chase: -6.7% dev. V2 trailing winners: -11.8%. V3 buy-early: -12.8%.)
-const MOMENTUM_BPS = 1000; // +10% over the lookback
+// Entry: MEAN REVERSION. V1-V4 showed momentum entries lose on this tape no
+// matter the window — the longer the run-up, the harder the reversion — so
+// buy the dip instead: price down >=8% over the last 10 trades, with buyers
+// stepping back in (most of the last 3 trades are buys) and the price already
+// bouncing >=1% off its recent low. Take the bounce fast; do not hold the decay.
+const DIP_BPS = 800; // -8% over the lookback
+const BOUNCE_BPS = 100; // +1% off the recent low
 // ... but not a coin that already ran far away from its creation price.
 const MAX_RUNUP_BPS = 15_000; // +150% vs creation price
 // ... with at least this share of its recent trades being buys.
-const MIN_BUY_SHARE_NUM = 3;
-const MIN_BUY_SHARE_DEN = 5; // 60% buys in the recent window
-const HISTORY_TRADES = 30; // trades kept per mint for the momentum window
-const MOMENTUM_LOOKBACK = 20; // compare latest price with 20 trades ago
+const MIN_BUY_SHARE_NUM = 2;
+const MIN_BUY_SHARE_DEN = 3; // 2 of the last 3 trades are buys
+const HISTORY_TRADES = 12; // trades kept per mint
+const MOMENTUM_LOOKBACK = 10; // compare latest price with 10 trades ago
 
-// Exits, measured against the position's cost basis. Winners run under the
-// trailing stop; the +100% cap is only a safety valve.
-const TAKE_PROFIT_BPS = 10_000; // +100%
-const STOP_LOSS_BPS = 500; // -5%
-const TRAIL_ARM_BPS = 1000; // trailing stop arms once up +10% ...
-const TRAIL_GIVEBACK_BPS = 600; // ... then sells on a -6% pullback from the peak
-const MAX_HOLD_SLOTS = 20_000; // long time-out: runners need time to graduate
+// Exits, measured against the position's cost basis: quick bounce, tight stop.
+const TAKE_PROFIT_BPS = 800; // +8%
+const STOP_LOSS_BPS = 400; // -4%
+const TRAIL_ARM_BPS = 10_000; // trailing stop effectively off (TP/SL do the work)
+const TRAIL_GIVEBACK_BPS = 500;
+const MAX_HOLD_SLOTS = 1500; // short time-out: bounces are fast or they are not coming
 
 /** Per-mint tape, kept in first-seen order. */
 interface Tape {
@@ -189,11 +191,17 @@ await runBot({
       const latest = tape.prices[tape.prices.length - 1];
       const back = tape.prices[tape.prices.length - 1 - MOMENTUM_LOOKBACK];
       if (latest <= 0 || back <= 0) continue;
-      if (moveBps(back, latest) < MOMENTUM_BPS) continue; // no momentum yet
+      if (moveBps(back, latest) > -DIP_BPS) continue; // not a dip yet
       if (moveBps(tape.firstPrice, latest) > MAX_RUNUP_BPS) continue; // already ran away
+      // Bounce: the price already turned up off its recent low.
+      let low = latest;
+      for (const p of tape.prices) if (p < low) low = p;
+      if (moveBps(low, latest) < BOUNCE_BPS) continue;
+      // Buyers stepping back in: most of the last 3 trades are buys.
+      const recent = tape.sides.slice(-3);
       let buys = 0;
-      for (const s of tape.sides) if (s) buys += 1;
-      if (buys * MIN_BUY_SHARE_DEN < tape.sides.length * MIN_BUY_SHARE_NUM) continue;
+      for (const s of recent) if (s) buys += 1;
+      if (buys * MIN_BUY_SHARE_DEN < recent.length * MIN_BUY_SHARE_NUM) continue;
       const cap = state.maxBuyLamports(mint);
       if (cap < MIN_BUY_LAMPORTS) continue; // curve too thin for a real round trip
       const amount = cap < STAKE_LAMPORTS ? cap : STAKE_LAMPORTS;
